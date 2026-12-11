@@ -126,6 +126,19 @@ def test_clean_reply_drops_list_markers_but_keeps_ranges():
     assert clean_reply("Saat 08:00 - 22:00 arası.") == "Saat 08:00 - 22:00 arası."
 
 
+async def test_collect_stays_until_required_fields_are_given():
+    from types import SimpleNamespace
+
+    node = await FlowCompiler(template_graph("ariza_fatura"), Tracer()).resolve("musteri_no", {})
+    save = next(f for f in node["functions"] if f.name == "bilgileri_kaydet")
+    flow = SimpleNamespace(state={})
+    for args in ({}, {"musteri_no": " "}, {"baska_alan": "x"}):
+        result, next_node = await save.handler(args, flow)
+        assert "eksik" in result["hata"] and next_node is None and flow.state == {}
+    result, next_node = await save.handler({"musteri_no": "452618"}, flow)
+    assert result == {"kaydedildi": {"musteri_no": "452618"}} and next_node is not None
+
+
 async def test_collect_fallback_exit():
     g = template_graph("ariza_fatura")
     node = await FlowCompiler(g, Tracer()).resolve("musteri_no", {})

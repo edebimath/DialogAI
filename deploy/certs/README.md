@@ -1,6 +1,6 @@
 # TLS sertifikaları
 
-`docker-compose.lan.yml` bu klasördeki iki dosyayı kullanır:
+`docker-compose.https.yml` bu klasördeki iki dosyayı kullanır:
 
 - `tls.crt` — sunucu sertifikası (ara sertifikalarla birlikte)
 - `tls.key` — özel anahtar

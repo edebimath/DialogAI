@@ -360,7 +360,7 @@ RANDEVU = {
             "prompt": "Boş saatleri sen bilemezsin, sistem sorgulayacak: saat önerme, randevu oluşturduğunu söyleme.",
             "fields": [
                 {"name": "ad_soyad", "description": "Arayanın adı ve soyadı"},
-                {"name": "gun", "description": "Randevu istenen gün, arayanın söylediği gibi (ör. salı, yarın)"},
+                {"name": "gun", "description": "Randevu istenen gün, arayanın söylediği kelimelerle; söylemediyse boş bırak"},
             ],
             "position": {"x": 540, "y": 80},
         },
@@ -369,7 +369,7 @@ RANDEVU = {
             "type": "collect",
             "label": "Yeni gün",
             "prompt": "Arayan yeni bir gün söylediği anda bilgileri_kaydet fonksiyonunu çağır. Saat önerme, randevu oluşturduğunu söyleme.",
-            "fields": [{"name": "gun", "description": "Arayanın yeni istediği gün (ör. salı, yarın)"}],
+            "fields": [{"name": "gun", "description": "Arayanın yeni istediği gün, söylediği kelimelerle; söylemediyse boş bırak"}],
             "position": {"x": 860, "y": 380},
         },
         {
@@ -404,8 +404,8 @@ RANDEVU = {
             "id": "saat",
             "type": "collect",
             "label": "Saat seçimi",
-            "prompt": "{{ gun_adi }} günü için boş saatler: {{ saatler }}. Bu saatleri arayana söyle ve hangisini istediğini sor. Arayan bu saatlerin hiçbirine gelemeyeceğini söylerse ısrar etme.",
-            "fields": [{"name": "saat", "description": "Arayanın listeden seçtiği saat, SS:DD biçiminde (ör. 14:00)"}],
+            "prompt": "{{ gun_adi }} günü için boş saatler: {{ saatler }}. Bu saatleri arayana söyle ve hangisini istediğini sor. Arayan bu saatlerin hiçbirine gelemeyeceğini veya başka bir gün istediğini söylerse bilgi_verilemiyor fonksiyonunu çağır.",
+            "fields": [{"name": "saat", "description": "Arayanın listeden seçtiği saat, SS:DD biçiminde; seçmediyse boş bırak"}],
             "fallback": True,
             "position": {"x": 1820, "y": 20},
         },

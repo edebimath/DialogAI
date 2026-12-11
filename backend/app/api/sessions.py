@@ -16,15 +16,20 @@ WebSocket protocol (JSON messages):
 The token travels in the first message, not the URL, so it never lands in access logs.
 
 Audio itself flows over WebRTC (Pipecat SmallWebRTC, aiortc); the answer carries all ICE
-candidates, so the WebSocket is the only signalling channel needed. In simulation mode an LLM
+candidates, so the WebSocket is the only signalling channel needed. GET /ice-servers gives the
+browser a TURN relay when one is configured. In simulation mode an LLM
 plays the caller (app.simulation) and the client only watches.
 """
 
 import asyncio
+import base64
+import hashlib
+import hmac
 import re
+import time
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, status
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import FileResponse
 from loguru import logger
 from pydantic import BaseModel, Field, ValidationError
@@ -83,6 +88,20 @@ def check_session_id(session_id: str) -> None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Oturum bulunamadı.")
 
 
+@router.get("/ice-servers")
+async def ice_servers(request: Request, user: CurrentUser):
+    """ICE servers for the browser's voice connection. With a TURN relay configured: short-lived
+    credentials in coturn's use-auth-secret scheme (user "<expiry>:<id>", HMAC-SHA1 password),
+    so the shared secret never leaves the server. Declared before /{session_id}."""
+    if not settings.turn_secret:
+        return {"ice_servers": []}
+    host = settings.turn_host or request.url.hostname
+    username = f"{int(time.time()) + settings.turn_credential_hours * 3600}:{user.id}"
+    digest = hmac.new(settings.turn_secret.encode(), username.encode(), hashlib.sha1).digest()
+    urls = [f"turn:{host}:{settings.turn_port}?transport={t}" for t in ("udp", "tcp")]
+    return {"ice_servers": [{"urls": urls, "username": username, "credential": base64.b64encode(digest).decode()}]}
+
+
 @router.get("/{session_id}", response_model=SessionDetail)
 async def read_session(session_id: str, db: DB, _: CurrentUser):
     check_session_id(session_id)
@@ -114,7 +133,9 @@ async def _accept_offer(ws: WebSocket):
     offer = OfferMessage.model_validate(
         await asyncio.wait_for(ws.receive_json(), OFFER_TIMEOUT_SECS)
     )
-    connection = SmallWebRTCConnection(ice_servers=[])  # same machine / LAN: no STUN needed
+    # No STUN: the browser either reaches the API's own addresses (same machine / LAN) or, in
+    # Docker, relays through TURN (/ice-servers), which reaches the API on the Docker network.
+    connection = SmallWebRTCConnection(ice_servers=[])
     await connection.initialize(sdp=offer.sdp, type=offer.sdp_type)
     answer = connection.get_answer()
     await ws.send_json({"type": "webrtc_answer", "sdp": answer["sdp"], "sdp_type": answer["type"]})

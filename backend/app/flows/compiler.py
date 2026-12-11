@@ -59,6 +59,9 @@ TOOL_RULE = (
     "KURAL: Arayanın söylediği bir fonksiyona uyuyorsa metin yazma, doğrudan o fonksiyonu "
     "çağır. Yalnızca gerekli bilgi eksik veya talep belirsizse tek cümlelik kısa bir soru sor."
 )
+MISSING_FIELDS = (
+    "Kaydedilmedi, şu bilgi eksik: {}. Arayan bunu henüz söylemedi; tahmin etme, tek cümleyle sor."
+)
 KB_NODE_RULE = (
     "Arayan bir soru sorduğunda önce bilgi_ara fonksiyonunu çağır ve yalnızca dönen bilgilere "
     "dayanarak kısa cevap ver. Bilgi bulunamazsa bunu bilmediğini söyle; asla bilgi uydurma."
@@ -347,9 +350,16 @@ class FlowCompiler:
         target = self._target(node.id, OUT)
 
         async def handler(args: dict, flow_manager: FlowManager):
-            values = {k: v for k, v in args.items() if k in properties}
+            values = {
+                k: v for k, v in args.items() if k in properties and v is not None and str(v).strip()
+            }
             flow_manager.state.update(values)
-            await self.tracer.emit("variables_set", node.id, values=values)
+            if values:
+                await self.tracer.emit("variables_set", node.id, values=values)
+            # Small models call the function before the caller has given everything: stay here.
+            missing = [f.description or f.name for f in node.fields if f.required and f.name not in values]
+            if missing:
+                return {"hata": MISSING_FIELDS.format("; ".join(missing))}, None
             return {"kaydedildi": values}, await self.resolve(target, flow_manager.state)
 
         functions = [
