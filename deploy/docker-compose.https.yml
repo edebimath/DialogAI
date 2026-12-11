@@ -1,0 +1,16 @@
+# https for the web app: browsers allow the microphone only on https (or on localhost), so
+# voice calls from other machines need this. Works on any host (Docker Desktop too): the call
+# audio goes through the TURN relay, not straight to the API.
+#
+# Certificate files: deploy/certs/tls.crt and tls.key (see deploy/certs/README.md).
+# The app is then https://<server>:8443; plain http on WEB_PORT redirects there.
+services:
+  web:
+    ports:
+      - "${HTTPS_PORT:-8443}:8443"
+    environment:
+      # Port in the redirect, as the browser sees it.
+      HTTPS_PORT: ${HTTPS_PORT:-8443}
+    volumes:
+      - ../frontend/nginx/https.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./certs:/etc/nginx/certs:ro

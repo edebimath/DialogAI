@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { sessionSocketUrl } from '../lib/api'
+import { api, sessionSocketUrl } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import type { CallMode, Issue, ScenarioResult, SessionSummary, TraceEvent } from '../lib/types'
 
@@ -155,10 +155,12 @@ export function useTestSession() {
 
 /** Microphone in, agent audio out. Waits for ICE gathering: the server takes no trickle ICE. */
 async function openVoicePeer(onRemoteAudio: (stream: MediaStream) => void) {
+  // A TURN relay when the server has one (Docker: the API's own address is unreachable).
+  const { ice_servers } = await api<{ ice_servers: RTCIceServer[] }>('/api/sessions/ice-servers')
   const mic = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   })
-  const pc = new RTCPeerConnection()
+  const pc = new RTCPeerConnection({ iceServers: ice_servers })
   // Pipecat expects audio on the first transceiver.
   pc.addTransceiver(mic.getAudioTracks()[0], { direction: 'sendrecv' })
   pc.createDataChannel('chat')

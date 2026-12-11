@@ -27,7 +27,7 @@ from app.flows.compiler import FlowCompiler
 from app.flows.schema import FlowGraph
 from app.runtime.context_tidy import ContextTidier
 from app.runtime.filters import SpokenTextFilter
-from app.runtime.providers import AgentSettings, build_llm
+from app.runtime.providers import AgentSettings, build_llm, preload_llm
 from app.trace.events import Tracer
 from app.trace.observer import TraceObserver
 
@@ -70,6 +70,9 @@ class CallSession:
         self._flow_manager: FlowManager | None = None
         self._run_task: asyncio.Task | None = None
         self._started = asyncio.Event()
+        self._preload: asyncio.Task | None = None
+        self._flow_begun = False
+        self._early_texts: list[tuple[str, str]] = []  # (text, source) typed before the greeting
         self.end_reason: str | None = None
 
     @property
@@ -78,6 +81,7 @@ class CallSession:
 
     async def start(self) -> None:
         llm = build_llm(self._settings.llm)
+        self._preload = asyncio.create_task(preload_llm(self._settings.llm))
         context = LLMContext()
         if self.mode == "voice":
             pipeline, aggregator, transport = await self._voice_pipeline(llm, context)
@@ -196,6 +200,10 @@ class CallSession:
         flow_manager.state.update(self._compiler.initial_state(self._variables))
         await self.tracer.emit("session_started", mode=self.mode, variables=dict(flow_manager.state))
         await flow_manager.initialize(await self._compiler.initial_node(flow_manager.state))
+        self._flow_begun = True
+        for text, source in self._early_texts:
+            await self._send_text(text, source)
+        self._early_texts.clear()
 
     async def _run(self) -> None:
         try:
@@ -214,6 +222,14 @@ class CallSession:
         """Typed (or simulated) caller input; works in voice calls too."""
         if self.finished or self._worker is None:
             return
+        if not self._flow_begun:
+            # A voice call still connecting: the LLM has no task yet, and its reply would hold
+            # back the greeting. Delivered right after the flow starts.
+            self._early_texts.append((text, source))
+            return
+        await self._send_text(text, source)
+
+    async def _send_text(self, text: str, source: str) -> None:
         await self.tracer.emit("user_message", text=text, source=source)
         await self._worker.queue_frame(
             LLMMessagesAppendFrame(messages=[{"role": "user", "content": text}], run_llm=True)

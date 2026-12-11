@@ -1,5 +1,10 @@
 """Security guards: logins, tokens, test-call input, HTTP Aracı targets and secrets, settings."""
 
+import base64
+import hashlib
+import hmac
+import time
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -68,6 +73,22 @@ def test_recording_ids_are_checked(client):
     h = {"Authorization": f"Bearer {login(client).json()['access_token']}"}
     assert client.get("/api/sessions/..%5C..%5Cx/recording", headers=h).status_code == 404
     assert client.get("/api/sessions/not-a-session/recording", headers=h).status_code == 404
+
+
+def test_turn_credentials_are_short_lived_and_never_the_secret(client, monkeypatch):
+    h = {"Authorization": f"Bearer {login(client).json()['access_token']}"}
+    assert client.get("/api/sessions/ice-servers").status_code == 401
+    assert client.get("/api/sessions/ice-servers", headers=h).json() == {"ice_servers": []}
+
+    secret = "turn-" + "s" * 40
+    monkeypatch.setattr("app.api.sessions.settings.turn_secret", secret)
+    [server] = client.get("/api/sessions/ice-servers", headers=h).json()["ice_servers"]
+    assert server["urls"] == ["turn:testserver:3478?transport=udp", "turn:testserver:3478?transport=tcp"]
+    expiry, _ = server["username"].split(":")
+    assert 11 * 3600 < int(expiry) - time.time() <= 12 * 3600
+    # coturn's use-auth-secret check: base64(HMAC-SHA1(secret, username)).
+    digest = hmac.new(secret.encode(), server["username"].encode(), hashlib.sha1).digest()
+    assert server["credential"] == base64.b64encode(digest).decode() != secret
 
 
 def test_test_calls_only_set_declared_variables():
@@ -167,6 +188,7 @@ def test_production_refuses_default_secrets(monkeypatch):
         database_url="postgresql+asyncpg://dialogai:guclu@db:5432/dialogai",
     )
     assert safe.production_problems() == []
+    assert len(safe.model_copy(update={"turn_secret": "kisa"}).production_problems()) == 1
 
 
 def test_security_headers(client):

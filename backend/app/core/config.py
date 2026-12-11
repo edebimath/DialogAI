@@ -55,6 +55,8 @@ class Settings(BaseSettings):
     embed_on_gpu: bool = False  # CPU keeps VRAM for the LLM and Whisper; ~30 ms per query
     kb_min_score: float = 0.45  # cosine similarity below this is "not found"
 
+    # Ollama model for new agents (Ses & Model panel default)
+    llm_model: str = "qwen3:8b"
     # Simulated callers and the judge (Ollama model name)
     simulation_model: str = "qwen3:8b"
 
@@ -62,8 +64,16 @@ class Settings(BaseSettings):
     whisper_device: Literal["cuda", "cpu"] = "cuda"
     whisper_compute_type: str = ""  # empty: int8_float16 on cuda, int8 on cpu
 
+    # TURN relay (coturn, use-auth-secret) for voice calls whose browser can't reach the API's
+    # own address, e.g. the API in Docker. Empty secret = no TURN, direct connections only.
+    turn_secret: str = ""
+    turn_host: str = ""  # empty: the host name the browser opened the app with
+    turn_port: int = 3478
+    turn_credential_hours: int = 12
+
     max_concurrent_sessions: int = 4
     warmup_whisper: bool = True  # load the STT model at startup (off in tests)
+    warmup_llm: bool = False  # run the Ollama model once at startup (Docker GPU override: on)
     run_migrations: bool = True  # alembic upgrade head at startup (tests create tables directly)
     db_pool: bool = True  # tests turn pooling off: asyncpg connections are bound to one event loop
 
@@ -93,6 +103,8 @@ class Settings(BaseSettings):
             problems.append("BOOTSTRAP_ADMIN_PASSWORD varsayılan olmamalı ve en az 12 karakter olmalı.")
         if "dialogai:dialogai@" in self.database_url:
             problems.append("DATABASE_URL varsayılan veritabanı şifresini kullanıyor.")
+        if self.turn_secret and len(self.turn_secret) < 32:
+            problems.append("TURN_SECRET en az 32 karakterlik rastgele bir değer olmalı.")
         return problems
 
 

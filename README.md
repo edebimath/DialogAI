@@ -138,21 +138,24 @@ Diğer önlemler:
 
 ## Docker ile kurulum
 
-Beş servis: PostgreSQL + pgvector, Ollama (ilk açılışta modeller otomatik indirilir), API ve nginx arkasında arayüz. Docker Compose v2.24 veya üzeri gerekir.
+Altı servis: PostgreSQL + pgvector, Ollama (ilk açılışta modeller otomatik indirilir), API, nginx arkasında arayüz ve sesli çağrılar için bir TURN sunucusu (coturn). Linux'ta Docker Engine, Windows ve macOS'ta Docker Desktop ile çalışır; Docker Compose v2.24 veya üzeri gerekir.
 
 ```bash
 cd deploy
-cp .env.example .env                 # veritabanı şifresi, JWT anahtarı, yönetici şifresi
+cp .env.example .env                 # veritabanı şifresi, JWT anahtarı, yönetici şifresi, TURN anahtarı
 cp secrets.env.example secrets.env   # isteğe bağlı: HTTP Aracı gizli değerleri
 docker compose up -d --build                                                   # CPU
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build   # NVIDIA GPU
 ```
 
-Arayüz `http://<sunucu>:8080` adresinde açılır. İlk açılış modelleri indirdiği için uzun sürer (qwen3:8b yaklaşık 5 GB); modeller volume'larda kalır.
+Arayüz `http://<sunucu>:8080` adresinde açılır. İlk açılış modelleri indirdiği için uzun sürer (qwen3:8b yaklaşık 5 GB, Whisper yaklaşık 1.6 GB); modeller volume'larda kalır ve sonraki açılışlar internetsiz de çalışır.
 
-- **GPU:** sunucuda NVIDIA sürücüsü ve NVIDIA Container Toolkit gerekir.
-- **Başka makinelerden sesli çağrı:** tarayıcılar mikrofona yalnızca https üzerinde izin verir ve WebRTC sesi tarayıcı ile API arasında doğrudan UDP ile gider. Bunun için Linux sunucuda `docker-compose.lan.yml` eklentisini kullanın ve `deploy/certs/` altına bir TLS sertifikası koyun ([deploy/certs/README.md](deploy/certs/README.md)); arayüz `https://<sunucu>:8443` olur. Yazılı test ve simülasyonlar bu eklenti olmadan da her yerden çalışır.
-- **Demo servisleri** üretimde kapalıdır; şablonları denemek için `deploy/.env` içinde `DEMO_API=true` yapın.
+- **Windows:** Docker Desktop, WSL 2 üzerinde çalışır. Bunun için BIOS'ta sanallaştırma (AMD'de SVM, Intel'de VT-x) açık olmalı; ardından `wsl --install` ve Docker Desktop kurulur. GPU eklentisi WSL 2 üzerinden NVIDIA ekran kartını kullanır.
+- **GPU:** Linux'ta NVIDIA sürücüsü ve NVIDIA Container Toolkit, Windows'ta güncel NVIDIA sürücüsü gerekir. GPU'suz kurulumda yanıtlar belirgin şekilde yavaştır. Varsayılanlar 8 GB ekran kartına göredir (`OLLAMA_CONTEXT_LENGTH=4096`); daha büyük kartlarda bu değeri artırabilirsiniz. Kurulumdan (ve ekran kartı sürücüsü güncellendikten) sonraki ilk açılışta GPU kodu bu karta göre derlenir: API açıldıktan sonra 1–2 dakika bekleyin, sonuç saklandığı için tekrarlanmaz.
+- **Sesli çağrı:** ses, tarayıcıdan TURN sunucusu (`TURN_PORT`, varsayılan 3478, UDP ve TCP) üzerinden API'ye gider; bu port tarayıcının açtığı adreste erişilebilir olmalıdır (güvenlik duvarında açın). Arayüzü aynı makinede `localhost` ile açıyorsanız `TURN_HOST`'a makinenin yerel ağ IP'sini yazın. TURN yalnızca Docker ağındaki API'ye aktarır; giriş yapmış kullanıcılara kısa ömürlü şifre verilir.
+- **Başka makinelerden sesli çağrı:** tarayıcılar mikrofona yalnızca https üzerinde (veya `localhost`'ta) izin verir. `docker-compose.https.yml` eklentisini kullanın ve `deploy/certs/` altına bir TLS sertifikası koyun ([deploy/certs/README.md](deploy/certs/README.md)); arayüz `https://<sunucu>:8443` olur. Yazılı test ve simülasyonlar bu eklenti olmadan da her yerden çalışır.
+- **Demo servisleri** (Kargo, Randevu ve SSS şablonlarının çağırdığı sahte servisler) `DEMO_API=true` ile açılır; gerçek kullanımda kapatın.
+- **Alt ağ:** Docker ağı `172.30.111.0/24` kullanır (TURN yalnızca bu ağa aktarır). Sunucudaki bir ağla çakışırsa `docker-compose.yml` içinde iki yerde birlikte değiştirin.
 - **Yedekleme:** `db-data` (veritabanı) ve `app-data` (yüklenen dosyalar, kayıtlar) volume'ları.
 - API tek süreç olarak çalışır (canlı çağrılar ve kuyruklar bellektedir); birden fazla API konteyneri çalıştırmayın.
 
@@ -203,4 +206,4 @@ DialogAI ticari bir ürün değil; sesli ajan akışlarının nasıl tasarlanıp
 - **Piper TTS** GPL-3.0 lisanslıdır.
 - Whisper modelleri, Qwen3 ve bge-m3 kendi lisanslarıyla gelir; kullanmadan önce kendi koşullarına bakın.
 
-Docker yapılandırması farklı makinelerde henüz yaygın denenmedi; sorun çıkarsa lütfen bildirin.
+Docker kurulumu her değişiklikte GitHub Actions'ta derlenip denenir (`.github/workflows/docker.yml`: yazılı çağrı, bilgi tabanı ve TURN üzerinden sesli çağrı). Farklı makinelerde sorun çıkarsa lütfen bildirin.

@@ -1,6 +1,7 @@
 """DialogAI API.  Run: uvicorn app.main:app --port 8000  (from backend/)"""
 
 import asyncio
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -15,6 +16,7 @@ from app.db.base import SessionLocal, run_migrations
 from app.db.models import User
 from app.kb import ingest
 from app.simulation import service as simulation
+from app.runtime import providers
 from app.runtime.providers import STTSettings
 from app.runtime.voice import build_stt, setup_cuda_dlls
 
@@ -46,6 +48,15 @@ async def warm_up_whisper() -> None:
         logger.warning(f"Whisper warm-up failed: {e}")
 
 
+async def warm_up_llm() -> None:
+    started = time.monotonic()
+    try:
+        await providers.warm_up_llm()
+        logger.info(f"LLM warmed up in {time.monotonic() - started:.0f} s")
+    except Exception as e:
+        logger.warning(f"LLM warm-up failed: {e or type(e).__name__}")
+
+
 def check_settings() -> None:
     problems = settings.production_problems()
     if settings.production and problems:
@@ -63,9 +74,13 @@ async def lifespan(app: FastAPI):
     await bootstrap_admin()
     await ingest.start_worker()
     await simulation.start_worker()
-    warmup = asyncio.create_task(warm_up_whisper()) if settings.warmup_whisper else None
+    warmups = []
+    if settings.warmup_whisper:
+        warmups.append(asyncio.create_task(warm_up_whisper()))
+    if settings.warmup_llm:
+        warmups.append(asyncio.create_task(warm_up_llm()))
     yield
-    if warmup:
+    for warmup in warmups:
         warmup.cancel()
     await ingest.stop_worker()
     await simulation.stop_worker()

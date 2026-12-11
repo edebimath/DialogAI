@@ -1,0 +1,82 @@
+# Builds the Docker images, starts the whole stack from deploy/docker-compose.yml and runs
+# deploy/smoke/docker_smoke.py against it: typed call, knowledge base, and a voice call that
+# must go through the TURN relay. A small LLM keeps the run short; the rest is as deployed.
+name: Docker
+
+on:
+  push:
+    branches: [main, docker]
+    paths: [backend/**, frontend/**, deploy/**, .github/workflows/docker.yml]
+  pull_request:
+    paths: [backend/**, frontend/**, deploy/**, .github/workflows/docker.yml]
+  workflow_dispatch:
+
+jobs:
+  compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: deploy
+    env:
+      ADMIN_EMAIL: admin@dialogai.local
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space (images and models need ~15 GB)
+        working-directory: /
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Configure
+        run: |
+          ADMIN_PASSWORD=$(openssl rand -hex 12)
+          echo "::add-mask::$ADMIN_PASSWORD"
+          echo "ADMIN_PASSWORD=$ADMIN_PASSWORD" >> "$GITHUB_ENV"
+          cat > .env <<EOF
+          POSTGRES_PASSWORD=$(openssl rand -hex 24)
+          JWT_SECRET=$(openssl rand -hex 32)
+          TURN_SECRET=$(openssl rand -hex 32)
+          BOOTSTRAP_ADMIN_EMAIL=$ADMIN_EMAIL
+          BOOTSTRAP_ADMIN_PASSWORD=$ADMIN_PASSWORD
+          LLM_MODEL=qwen3:0.6b
+          DEMO_API=true
+          EOF
+          docker compose config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.gpu.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.https.yml config --quiet
+
+      - name: Build
+        run: docker compose build
+
+      - name: Start (pulls the models on first start)
+        timeout-minutes: 30
+        run: |
+          docker compose up -d
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:8080/api/health; then echo; exit 0; fi
+            sleep 10
+          done
+          echo "API did not become healthy through nginx" && exit 1
+
+      - name: Smoke test from outside the Docker network
+        timeout-minutes: 25
+        run: |
+          # Its own network: like a browser on Docker Desktop or another machine, the client
+          # can't reach the API container and must use the published ports (nginx, TURN).
+          docker network create smoke-outside
+          docker run --rm --network smoke-outside \
+            --add-host host.docker.internal:host-gateway \
+            -e DIALOGAI_URL=http://host.docker.internal:8080 \
+            -e ADMIN_EMAIL -e ADMIN_PASSWORD \
+            -v dialogai_model-cache:/home/app/.cache:ro \
+            -v "$GITHUB_WORKSPACE/deploy/smoke:/smoke:ro" \
+            dialogai-api python /smoke/docker_smoke.py
+
+      - name: Logs
+        if: always()
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color --tail=300
+          df -h /

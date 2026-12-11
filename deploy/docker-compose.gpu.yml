@@ -2,6 +2,10 @@
 # Container Toolkit on the host (Docker Desktop on Windows: WSL 2 backend with GPU support).
 services:
   ollama:
+    volumes:
+      # CUDA compiles Ollama's GPU code for this card on first use, which makes the first replies
+      # take a minute or more. Kept here, so it happens once and not after every recreate.
+      - ollama-gpu-cache:/root/.nv
     deploy:
       resources:
         reservations:
@@ -13,6 +17,8 @@ services:
   api:
     environment:
       WHISPER_DEVICE: cuda
+      # Runs the LLM once at startup, so that compilation isn't left to the first call.
+      WARMUP_LLM: ${WARMUP_LLM:-true}
     deploy:
       resources:
         reservations:
@@ -20,3 +26,6 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
+
+volumes:
+  ollama-gpu-cache:

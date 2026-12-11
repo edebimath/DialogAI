@@ -2,8 +2,8 @@
 #   cp .env.example .env   (fill in the secrets)
 #   docker compose up -d --build
 # NVIDIA GPU:  docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
-# Voice calls from other machines (Linux host, https):
-#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml -f docker-compose.lan.yml up -d --build
+# https (needed for the microphone when the app is opened from another machine):
+#   docker compose -f docker-compose.yml -f docker-compose.https.yml up -d --build
 # See the "Docker ile kurulum" section of README.md.
 name: dialogai
 
@@ -27,8 +27,11 @@ services:
     image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
     environment:
       OLLAMA_KEEP_ALIVE: 30m
-      # Longer calls than Ollama's 4096-token default.
-      OLLAMA_CONTEXT_LENGTH: "8192"
+      # qwen3:8b, Whisper and the desktop together nearly fill an 8 GB card, hence the short
+      # context and the compressed (q8_0) KV cache. Raise the context on bigger cards.
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-4096}
+      OLLAMA_FLASH_ATTENTION: "1"       # needed for the compressed cache
+      OLLAMA_KV_CACHE_TYPE: q8_0
     volumes:
       - ollama-models:/root/.ollama
     healthcheck:
@@ -38,18 +41,54 @@ services:
       retries: 30
     restart: unless-stopped
 
-  # Pulls the models once (and again after an image update); exits when done.
+  # Pulls the models on first start and exits. Models already present are not pulled again,
+  # so later starts work offline.
   models:
     image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
     environment:
       OLLAMA_HOST: http://ollama:11434
       LLM_MODEL: ${LLM_MODEL:-qwen3:8b}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-bge-m3}
-    entrypoint: ["sh", "-c", "ollama pull \"$$LLM_MODEL\" && ollama pull \"$$EMBEDDING_MODEL\""]
+    entrypoint:
+      - sh
+      - -c
+      - for m in "$$LLM_MODEL" "$$EMBEDDING_MODEL"; do ollama show "$$m" >/dev/null 2>&1 || ollama pull "$$m" || exit 1; done
     depends_on:
       ollama:
         condition: service_healthy
     restart: "no"
+
+  # TURN relay for voice calls. The browser can't reach the API's container address (Docker
+  # Desktop, or any other machine), so it sends audio to this relay on the host's TURN_PORT
+  # and the relay passes it to the API inside the Docker network. It may relay only to that
+  # network (allowed-peer-ip must match the subnet at the bottom of this file). The API hands
+  # browsers short-lived credentials derived from TURN_SECRET.
+  turn:
+    image: ${COTURN_IMAGE:-coturn/coturn:4.6}
+    command:
+      - -n
+      - --log-file=stdout
+      - --listening-port=3478
+      - --min-port=49160
+      - --max-port=49260
+      - --realm=dialogai
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SECRET:?TURN_SECRET .env içinde tanımlanmalı}
+      - --fingerprint
+      - --no-tls
+      - --no-dtls
+      - --no-cli
+      - --no-software-attribute
+      - --no-multicast-peers
+      - --denied-peer-ip=0.0.0.0-255.255.255.255
+      - --denied-peer-ip=::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+      - --allowed-peer-ip=172.30.111.0-172.30.111.255
+      - --user-quota=8
+      - --total-quota=64
+    ports:
+      - "${TURN_PORT:-3478}:3478/udp"
+      - "${TURN_PORT:-3478}:3478/tcp"
+    restart: unless-stopped
 
   api:
     build: ../backend
@@ -60,12 +99,18 @@ services:
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-admin@dialogai.local}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?BOOTSTRAP_ADMIN_PASSWORD .env içinde tanımlanmalı}
       OLLAMA_URL: http://ollama:11434
+      LLM_MODEL: ${LLM_MODEL:-qwen3:8b}
       SIMULATION_MODEL: ${LLM_MODEL:-qwen3:8b}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-bge-m3}
       WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
+      WARMUP_WHISPER: ${WARMUP_WHISPER:-true}
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
       DEMO_API: ${DEMO_API:-false}
       HTTP_TOOL_ALLOWED_HOSTS: ${HTTP_TOOL_ALLOWED_HOSTS:-[]}
+      TURN_SECRET: ${TURN_SECRET}
+      TURN_PORT: ${TURN_PORT:-3478}
+      # Empty: the host name the browser opened the app with.
+      TURN_HOST: ${TURN_HOST:-}
       # Same origin through nginx: no cross-origin access needed.
       CORS_ORIGINS: "[]"
     # SECRET_* values for HTTP Aracı ({{ secret.ad }}); optional file next to this one.
@@ -80,6 +125,8 @@ services:
         condition: service_healthy
       models:
         condition: service_completed_successfully
+      turn:
+        condition: service_started
     restart: unless-stopped
     # No published port: only nginx (web) reaches the API.
 
@@ -91,6 +138,14 @@ services:
       api:
         condition: service_healthy
     restart: unless-stopped
+
+# A fixed subnet so the TURN relay can be limited to it. If it clashes with a network on the
+# host, change it here and in the turn service's --allowed-peer-ip together.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.111.0/24
 
 volumes:
   db-data:
